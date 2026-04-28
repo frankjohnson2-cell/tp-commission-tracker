@@ -1,0 +1,67 @@
+exports.handler = async function(event, context) {
+  const SPOTT_API_KEY = process.env.SPOTT_API_KEY;
+  const SPOTT_BASE = 'https://api.gospott.com';
+
+  const headers = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Content-Type': 'application/json'
+  };
+
+  if (event.httpMethod === 'OPTIONS') {
+    return { statusCode: 200, headers, body: '' };
+  }
+
+  if (!SPOTT_API_KEY) {
+    return { statusCode: 500, headers, body: JSON.stringify({ error: 'SPOTT_API_KEY not configured in Netlify environment variables.' }) };
+  }
+
+  try {
+    // Auth check — simple token from Authorization header
+    const authHeader = event.headers['authorization'] || '';
+    const token = authHeader.replace('Bearer ', '');
+    const users = getUsers();
+    const user = users.find(u => u.token === token);
+    if (!token || !user) {
+      return { statusCode: 401, headers, body: JSON.stringify({ error: 'Unauthorized' }) };
+    }
+
+    const path = event.queryStringParameters?.path || 'placements';
+    const page = event.queryStringParameters?.page || '0';
+    const pageSize = event.queryStringParameters?.pageSize || '100';
+
+    const url = `${SPOTT_BASE}/${path}?page=${page}&pageSize=${pageSize}`;
+    const res = await fetch(url, { headers: { 'x-api-key': SPOTT_API_KEY } });
+
+    if (!res.ok) {
+      const text = await res.text();
+      return { statusCode: res.status, headers, body: JSON.stringify({ error: `Spott API error: ${res.status}`, detail: text }) };
+    }
+
+    const data = await res.json();
+
+    // Filter placements to only this user's if not admin
+    if (path === 'placements' && !user.isAdmin) {
+      data.items = (data.items || []).filter(p => {
+        const placedByName = (p.placedByUser?.name || '').toLowerCase();
+        return placedByName.includes(user.firstName.toLowerCase()) ||
+               placedByName.includes(user.lastName.toLowerCase());
+      });
+    }
+
+    return { statusCode: 200, headers, body: JSON.stringify(data) };
+  } catch (err) {
+    return { statusCode: 500, headers, body: JSON.stringify({ error: err.message }) };
+  }
+};
+
+function getUsers() {
+  return [
+    { email: 'frank.johnson@teamprovide.com',   firstName: 'Frank',   lastName: 'Johnson',  isAdmin: true,  token: 'tp_frank_johnson' },
+    { email: 'molly.berglund@teamprovide.com',  firstName: 'Molly',   lastName: 'Berglund', isAdmin: false, token: 'tp_molly_berglund' },
+    { email: 'aaron.lozoya@teamprovide.com',    firstName: 'Aaron',   lastName: 'Lozoya',   isAdmin: false, token: 'tp_aaron_lozoya' },
+    { email: 'vincent.cooper@teamprovide.com',  firstName: 'Vincent', lastName: 'Cooper',   isAdmin: false, token: 'tp_vincent_cooper' },
+    { email: 'phoenix.nichols@teamprovide.com', firstName: 'Phoenix', lastName: 'Nichols',  isAdmin: false, token: 'tp_phoenix_nichols' },
+  ];
+}
